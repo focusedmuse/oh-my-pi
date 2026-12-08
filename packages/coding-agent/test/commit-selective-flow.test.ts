@@ -8,6 +8,7 @@ import {
 	type CommitOutcome,
 	type CommitRequest,
 	commitSelection,
+	exportSelectionPatch,
 } from "@oh-my-pi/pi-coding-agent/commit/selective/apply";
 import { createDraft, type Draft, type DraftSource } from "@oh-my-pi/pi-coding-agent/commit/selective/draft";
 import { ChangeJournal } from "@oh-my-pi/pi-coding-agent/commit/selective/journal";
@@ -241,6 +242,57 @@ describe("selective commit flow", () => {
 		expect(shown.details).toEqual({
 			patch: `diff --git a/notes.md b/notes.md\n--- a/notes.md\n+++ b/notes.md\n@@ -1,1 +1,1 @@\n-${line("old")}+${line("new")}`,
 		});
+	});
+
+	it("exports only selected edits and binary content to a worktree with nearby upstream edits", async () => {
+		const repo = await emptyRepo();
+		const original = "heading\n\nscope: old\nseparator\nsource: old\nfooter\n";
+		const oldBytes = new Uint8Array([0, 1, 2]);
+		const selectedBytes = new Uint8Array([0, 3, 4]);
+		await repo.seed({ "notes.txt": original, "user.txt": "old\n", "data.bin": oldBytes });
+		const base = await repo.head();
+		const target = await tempDir("omp-selective-target-");
+		await repo.git("worktree", "add", "-q", "--detach", target, base);
+		const upstream = original.replace("source: old", "source: upstream");
+		await commitFiles(target, { "notes.txt": upstream }, "upstream changed adjacent context");
+
+		await Bun.write(repo.at("user.txt"), "staged elsewhere\n");
+		await repo.git("add", "user.txt");
+		const staged = await repo.git("diff", "--cached");
+		const pending = original.replace("source: old", "source: pending");
+		await repo.edit({ "notes.txt": pending }, "Other");
+		await repo.edit({ "notes.txt": pending.replace("scope: old", "scope: selected") });
+		await Bun.write(repo.at("data.bin"), selectedBytes);
+
+		const session = preludeSession(repo);
+		const commit = createCommitPrelude(session);
+		const call = (parameters: object) => commit.invoke(parameters, { session, toolCallId: "test" });
+		const { id } = type({ id: "string" }).assert((await call({ action: "draft" })).details);
+		await call({ action: "take", draft: id, path: "data.bin" });
+		const { patch } = type({ patch: "string" }).assert((await call({ action: "exportPatch", draft: id })).details);
+		const patchPath = path.join(repo.artifacts, "selection.patch");
+		await Bun.write(patchPath, patch);
+		await git(target, ["apply", "--3way", patchPath]);
+
+		expect(await Bun.file(path.join(target, "notes.txt")).text()).toBe(
+			upstream.replace("scope: old", "scope: selected"),
+		);
+		expect(await Bun.file(path.join(target, "data.bin")).bytes()).toEqual(selectedBytes);
+		expect(await Bun.file(path.join(target, "user.txt")).text()).toBe("old\n");
+		expect(await repo.head()).toBe(base);
+		expect(await repo.git("diff", "--cached")).toBe(staged);
+		expect(await repo.read("notes.txt")).toBe(pending.replace("scope: old", "scope: selected"));
+	});
+
+	it("rejects an empty selection and exports a new file from an unborn HEAD", async () => {
+		const repo = await emptyRepo();
+		await expect(exportSelectionPatch(await repo.draft())).rejects.toThrow("Nothing selected to export");
+		await repo.edit({ "new.txt": "selected\n" });
+		const patchPath = path.join(repo.artifacts, "initial.patch");
+		await Bun.write(patchPath, await exportSelectionPatch(await repo.draft()));
+		const target = await emptyRepo();
+		await target.git("apply", patchPath);
+		expect(await target.read("new.txt")).toBe("selected\n");
 	});
 
 	posixOnly("passes active session metadata to commit hooks", async () => {

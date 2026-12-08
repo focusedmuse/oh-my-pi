@@ -100,6 +100,39 @@ async function patchFor(repo: VcsGitRepo, change: SelectedChange, signal?: Abort
 	);
 }
 
+async function selectionPatches(
+	repo: VcsGitRepo,
+	changes: SelectedChange[],
+	signal?: AbortSignal,
+): Promise<PathPatch[]> {
+	const patches: PathPatch[] = [];
+	for (const change of changes) {
+		const patch = await patchFor(repo, change, signal);
+		if (patch) patches.push({ path: change.path, patch });
+	}
+	return patches;
+}
+
+/** Export the selected content against the draft's HEAD, including Git blob IDs for three-way apply. */
+export async function exportSelectionPatch(draft: Draft, signal?: AbortSignal): Promise<string> {
+	const repo = vcs.requireGit(draft.root);
+	const patches = await selectionPatches(repo, draft.selection(), signal);
+	if (patches.length === 0) throw new Error("Nothing selected to export; use take() first.");
+	const patch = vcs.joinPatches(patches.map(entry => entry.patch));
+	// An unborn draft contains only additions, with no base blobs to merge.
+	if (draft.head === null) return patch;
+	const temporary = await fs.mkdtemp(path.join(repo.info().gitDir, "omp-export-"));
+	const indexPath = path.join(temporary, "index");
+	try {
+		await repo.readTree(draft.head, indexPath, signal);
+		await repo.applyPatch(patch, { cached: true, indexPath }, signal);
+		const tree = await repo.writeTree(indexPath, signal);
+		return await repo.diffTree(draft.head, tree, true, signal);
+	} finally {
+		await fs.rm(temporary, { recursive: true, force: true });
+	}
+}
+
 /**
  * Commit the draft's selection on top of the current HEAD; with `allowEmpty`, an empty selection commits HEAD's tree.
  * @throws when a merge, cherry-pick, revert, rebase, or git am is in progress, or the index has
@@ -138,11 +171,7 @@ export async function commitSelection(
 	}
 	const gitDir = repo.info().gitDir;
 	const message = composeMessage(request);
-	const patches: PathPatch[] = [];
-	for (const change of changes) {
-		const patch = await patchFor(repo, change, context.signal);
-		if (patch) patches.push({ path: change.path, patch });
-	}
+	const patches = await selectionPatches(repo, changes, context.signal);
 	if (patches.length === 0 && !request.allowEmpty) throw new Error("The selection matches HEAD; nothing to commit.");
 	if (request.amend && draft.head === null) throw new Error("Nothing to amend: the branch has no commits yet.");
 	const joined = vcs.joinPatches(patches.map(entry => entry.patch));

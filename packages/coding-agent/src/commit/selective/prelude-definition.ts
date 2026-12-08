@@ -10,7 +10,7 @@ import { resolveOutputMaxColumns } from "../../tools/output-meta";
 import { resolveToCwd } from "../../tools/path-utils";
 import { owningSessionId } from "../../tools/session-id";
 import { cfgCommitEnabled } from "../../tools/settings";
-import { commitSelection } from "./apply";
+import { commitSelection, exportSelectionPatch } from "./apply";
 import { createDraft, type Draft, type ScopeSpec } from "./draft";
 import { ChangeJournal } from "./journal";
 // @ts-expect-error Bun imports this JavaScript source as text instead of evaluating its module shape.
@@ -33,6 +33,7 @@ const paramsSchema = type({ action: "'draft'", "agents?": "string | string[]", "
 	})
 	.or({ action: "'only'", draft: "string > 0", globs: "string[]", "+": "reject" })
 	.or({ action: "'diff'", draft: "string > 0", "+": "reject" })
+	.or({ action: "'exportPatch'", draft: "string > 0", "+": "reject" })
 	.or({
 		action: "'commit'",
 		draft: "string > 0",
@@ -138,6 +139,8 @@ export function createCommitPrelude(session: ToolSession): HostEvalPreludeDefini
 				const view = formatPatchPreview(patch, resolveOutputMaxColumns(session.settings));
 				return { text: view, details: view === patch ? undefined : { patch } };
 			}
+			case "exportPatch":
+				return { text: "", details: { patch: await exportSelectionPatch(draft, signal) } };
 			case "only":
 				return { text: `${draft.only(params.globs)}\n${draft.summary()}`, details: undefined };
 			case "take":

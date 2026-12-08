@@ -73,6 +73,10 @@ def _make_commit():
             # What printed may show long edited lines as word rows; the patch is returned as it is.
             return details["patch"] if details else text
 
+        async def export_patch(self):
+            _, details = await self._run("exportPatch", {}, True)
+            return details["patch"]
+
         async def commit(
             self,
             subject,

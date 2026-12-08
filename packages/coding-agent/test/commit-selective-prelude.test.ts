@@ -22,6 +22,7 @@ function facade(diff: unknown = "patch") {
 		__omp_prelude__: async (_name: string, parameters: { action: string }) => {
 			calls.push(parameters);
 			if (parameters.action === "diff") return diff;
+			if (parameters.action === "exportPatch") return { text: "", details: { patch: "git patch" } };
 			return { text: "summary", details: { id: "d1", remaining: { id: "d2" } } };
 		},
 	});
@@ -90,5 +91,12 @@ describe("commit JavaScript facade", () => {
 		await folded.run(`globalThis.d = await commit.draft()`);
 		expect(await folded.run(`return await d.diff()`)).toBe("-long old\n+long new\n");
 		expect(folded.printed.at(-1)).toBe("!…[-old-]{+new+}…\n");
+	});
+
+	it("returns the exported patch without printing it", async () => {
+		const { run, printed } = facade();
+		await run(`globalThis.d = await commit.draft({ silent: true })`);
+		expect(await run(`return await d.exportPatch()`)).toBe("git patch");
+		expect(printed).toEqual([]);
 	});
 });

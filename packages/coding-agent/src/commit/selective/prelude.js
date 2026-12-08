@@ -90,6 +90,10 @@
 			// What printed may show long edited lines as word rows; the patch is returned as it is.
 			return details?.patch ?? text;
 		}
+		async exportPatch(...args) {
+			parse("exportPatch", args, [], 0);
+			return (await this.#run("exportPatch", {}, true)).details.patch;
+		}
 		async commit(...args) {
 			const [[subject, body], options] = parse(
 				"commit",
